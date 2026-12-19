@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D human anatomy atlas</title>
+<meta name="claude:search" content="An interactive 3D human anatomy atlas built from the open-source Z-Anatomy models. Rotate and zoom a full body, switch body systems on or off, search any structure such as the eye or heart, and fly in to see every part labelled with leader-line callouts and descriptions. Works like a browser version of an anatomy app, with isolate, x-ray, explode and cross-section tools.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,500;7..72,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--stage:light-dark(#e9ecf1,#0b0e13);--panel:light-dark(#ffffffee,#141922ee);--ink:light-dark(#10131a,#e8ebf0);--mut:light-dark(#5a6270,#9aa3b2);--line:light-dark(#d9dde4,#262d39);--red:#c1121f;--blue:light-dark(#0b4f8a,#5aa2e6);--chip:light-dark(#f1f3f6,#1c2230)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+h1,h2{font-family:Literata,Georgia,serif;font-weight:600;line-height:1.1;margin:0}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:0 12px;min-height:36px;cursor:pointer}
+button:hover{border-color:var(--mut)}button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{display:grid;grid-template-columns:320px minmax(0,1fr);height:100%}
+#side{border-right:1px solid var(--line);display:flex;flex-direction:column;background:var(--bg);overflow:hidden}
+#side header{padding:16px 16px 10px}
+#side h1{font-size:24px}
+#side header p{margin:4px 0 0;color:var(--mut);font-size:13px}
+#searchwrap{position:relative;padding:0 16px 12px}
+#q{width:100%;font-size:16px;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--chip)}
+#res{position:absolute;left:16px;right:16px;top:48px;z-index:20;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px #0005;max-height:60vh;overflow:auto;display:none}
+#res div{padding:8px 12px;cursor:pointer;display:flex;justify-content:space-between;gap:8px}
+#res div:hover,#res div.act{background:var(--chip)}
+#res small{color:var(--mut);white-space:nowrap}
+.syslist{padding:0 16px 10px;display:grid;gap:6px}
+.sys{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:4px 6px 4px 10px}
+.sys i{width:12px;height:12px;border-radius:50%;flex:none}
+.sys span{flex:1;font-size:14px}
+.sys button{min-height:30px;padding:0 8px;font-size:12px}
+.lbl{padding:8px 16px 4px;font-size:12px;color:var(--mut);font-weight:600}
+#tree{flex:1;overflow:auto;padding:0 8px 16px;font-size:13px}
+.tn{display:flex;align-items:center;gap:2px;padding:1px 0}
+.tn b{width:22px;height:24px;display:grid;place-items:center;cursor:pointer;color:var(--mut);font-weight:400;flex:none}
+.tn em{font-style:normal;cursor:pointer;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 4px;border-radius:4px}
+.tn em:hover{background:var(--chip)}
+.tn u{text-decoration:none;color:var(--mut);font-size:11px;padding-right:4px}
+.tn.off em{opacity:.4}
+.kids{padding-left:14px}
+</style>
+<div id="app">
+<aside id="side">
+  <header>
+    <h1>Human anatomy atlas</h1>
+    <p id="stat">Loading 3D model…</p>
+  </header>
+  <div id="searchwrap">
+    <input id="q" type="search" placeholder="Search: eye, heart, femur, vagus nerve…" autocomplete="off" aria-label="Search structures">
+    <div id="res" role="listbox"></div>
+  </div>
+  <div class="lbl">Body systems</div>
+  <div class="syslist" id="syslist"></div>
+  <div class="lbl">All structures</div>
+  <div id="tree"></div>
+</aside>
+
+<style>
+#stage{position:relative;background:radial-gradient(ellipse at 50% 40%,light-dark(#ffffff,#1a212c),var(--stage) 70%);overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#ov line{stroke:var(--ink);stroke-width:1;opacity:.75}
+#ov circle{fill:var(--red);stroke:#fff;stroke-width:1.2}
+#labels{position:absolute;inset:0;pointer-events:none}
+.co{position:absolute;pointer-events:auto;cursor:pointer;font-size:12.5px;line-height:1.2;padding:3px 7px;border-radius:6px;background:var(--panel);border:1px solid var(--line);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;transform:translateY(-50%)}
+.co:hover,.co.sel{border-color:var(--red);color:var(--red)}
+#bar{position:absolute;left:12px;right:12px;top:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;pointer-events:none}
+#bar>*{pointer-events:auto}
+#bar .grp{display:flex;gap:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;backdrop-filter:blur(8px)}
+#bar .grp button{border:0;background:none;border-radius:7px;min-height:32px;font-size:13px}
+#bar .grp button.on{background:var(--blue);color:#fff}
+#bar label{display:flex;align-items:center;gap:6px;font-size:13px;padding:0 8px}
+#bar input[type=range]{width:110px;accent-color:var(--blue)}
+#menu{display:none}
+#focusbar{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 14px;display:none;gap:8px;align-items:center;backdrop-filter:blur(8px);max-width:calc(100% - 24px)}
+#focusbar strong{font-family:Literata,serif;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;max-width:260px;min-width:40px}
+#focusbar button{white-space:nowrap;flex:none}
+#focusbar .grp{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#focusbar .grp button{border:0;border-radius:0;min-height:32px;font-size:13px}
+#tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:12.5px;display:none;white-space:nowrap}
+#info{position:absolute;right:12px;top:64px;width:340px;max-height:calc(100% - 140px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:none;backdrop-filter:blur(10px)}
+#info h2{font-size:22px;margin-bottom:6px}
+#info .meta{font-size:12.5px;color:var(--mut);margin-bottom:10px}
+#info .path{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+#info .path a{font-size:12px;background:var(--chip);border-radius:6px;padding:2px 7px;cursor:pointer;color:var(--ink);text-decoration:none}
+#info .path a:hover{color:var(--red)}
+#info p{margin:0 0 10px;font-size:14px;white-space:pre-line}
+#info .acts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+#info .x{position:absolute;right:8px;top:8px;min-height:30px;border:0;background:none;font-size:18px}
+#info .src{font-size:12px;color:var(--mut)}
+#info .src a{color:var(--blue)}
+#load{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+#load div{width:260px}
+#load .trk{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:10px 0 6px}
+#load .fill{height:100%;width:0;background:var(--red)}
+#load small{color:var(--mut)}
+#credit{position:absolute;right:12px;bottom:10px;font-size:11px;color:var(--mut)}
+#credit a{color:inherit}
+@media(max-width:860px){
+ #app{grid-template-columns:minmax(0,1fr)}
+ #side{position:absolute;z-index:30;left:0;top:0;bottom:0;width:min(330px,90vw);transform:translateX(-100%);transition:transform .2s}
+ #side.open{transform:none;box-shadow:0 0 40px #0007}
+ #focusbar{left:8px;right:8px;transform:none;flex-wrap:wrap;justify-content:center;padding:6px}
+ #focusbar strong{max-width:100%}
+ #menu{display:inline-flex;align-items:center}
+ #info{left:12px;right:12px;width:auto;top:auto;bottom:76px;max-height:45%}
+ #bar input[type=range]{width:80px}
+}
+</style>
+<main id="stage">
+  <canvas id="cv"></canvas>
+  <svg id="ov"></svg>
+  <div id="labels"></div>
+  <div id="bar">
+    <button id="menu" aria-label="Open structure list">☰ Structures</button>
+    <div class="grp">
+      <button id="bReset" title="Reset view and show all">Reset</button>
+      <button id="bFront" title="Front view">Front</button>
+      <button id="bBack" title="Back view">Back</button>
+      <button id="bLeft" title="Side view">Side</button>
+    </div>
+    <div class="grp">
+      <label>Cut <select id="cutAx" aria-label="Cut direction" style="background:none;border:0"><option value="">off</option><option value="z">front→back</option><option value="x">left→right</option><option value="y">top→down</option></select>
+      <input id="cut" type="range" min="0" max="1000" value="500" aria-label="Cut position"></label>
+    </div>
+    <div class="grp"><label>Explode <input id="exp" type="range" min="0" max="100" value="0" aria-label="Explode amount"></label></div>
+    <div class="grp"><button id="bLabels" class="on" title="Show callout labels">Labels</button></div>
+  </div>
+  <div id="focusbar">
+    <strong id="fName"></strong>
+    <div class="grp" id="sideGrp"><button data-s="r">Right</button><button data-s="l">Left</button><button data-s="b">Both</button></div>
+    <div class="grp"><button id="mIso" class="on">Isolate</button><button id="mCtx">Context</button></div>
+    <button id="mPeel" class="on" title="Make outer layers see-through">See-through</button>
+    <button id="fClose" aria-label="Exit focus">✕</button>
+  </div>
+  <div id="tip"></div>
+  <section id="info" aria-live="polite"></section>
+  <div id="load"><div><h2 style="font-size:22px">Loading the body</h2><div class="trk"><div class="fill" id="fill"></div></div><small id="ltxt">Starting…</small></div></div>
+  <div id="credit">Models: <a href="https://github.com/Z-Anatomy/Models-of-human-anatomy">Z-Anatomy</a> (CC BY-SA 4.0), from BodyParts3D · text: Wikipedia</div>
+</main>
+</div>
+
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+ "three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/build/index.module.js"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {computeBoundsTree, acceleratedRaycast} from 'three-mesh-bvh';
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+
+const GLB_URL = 'anatomy.glb';
+const $ = id => document.getElementById(id);
+const SYS = [
+  ['Skeletal', '#e6dcbd'], ['Joints & Ligaments', '#c9d8c6'], ['Muscular', '#b8302a'], ['Fasciae', '#d8ccb2'],
+  ['Cardiovascular', '#d0202a'], ['Lymphatic', '#5cb85a'], ['Nervous & Sense organs', '#f0cf4c'], ['Visceral organs', '#d98c80']
+];
+const sysState = Object.fromEntries(SYS.map(([s]) => [s, s === 'Skeletal' || s === 'Muscular' ? 'on' : 'off']));
+
+// ---------- renderer ----------
+const cv = $('cv'), stage = $('stage');
+const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: true, alpha: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(35, 1, 0.005, 20);
+const key = new THREE.DirectionalLight(0xffffff, 1.6); camera.add(key); key.position.set(0.5, 1, 1);
+scene.add(camera, new THREE.HemisphereLight(0xffffff, 0x445566, 0.6));
+const controls = new OrbitControls(camera, cv);
+controls.enableDamping = true; controls.dampingFactor = 0.12; controls.screenSpacePanning = true;
+controls.minDistance = 0.02; controls.maxDistance = 6; controls.zoomToCursor = true;
+let dirty = true; const req = () => dirty = true;
+controls.addEventListener('change', req);
+const clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  $('ov').setAttribute('viewBox', `0 0 ${w} ${h}`); req();
+}
+new ResizeObserver(resize).observe(stage);
+
+// ---------- materials ----------
+const mats = {};
+function mat(color, kind) {
+  const k = color + kind;
+  if (mats[k]) return mats[k];
+  const c = new THREE.Color(color);
+  const m = new THREE.MeshStandardMaterial({color: c, roughness: .55, metalness: 0, envMapIntensity: .55, side: THREE.DoubleSide});
+  if (kind === 'g') { m.transparent = true; m.opacity = .07; m.depthWrite = false; }
+  if (kind === 'c') { m.transparent = true; m.opacity = .26; m.depthWrite = false; }
+  if (kind === 's') { m.emissive = new THREE.Color('#ff2a3a'); m.emissiveIntensity = .45; }
+  if (renderer.localClippingEnabled) m.clippingPlanes = [clip];
+  return mats[k] = m;
+}
+
+// ---------- state ----------
+let parts = [], byId = {}, defs = {}, groupIndex = {}, root;
+const hidden = new Set();
+let focus = null; // {title, ids:Set, all:[ids], side}
+let focusMode = 'iso', selected = null, showLabels = true, explode = 0, peel = true;
+
+function partState(p) {
+  if (hidden.has(p.id)) return 'h';
+  const ss = sysState[p.y];
+  if (focus) {
+    if (focus.ids.has(p.id)) return peel && focus.shells.has(p.id) && p !== selected ? 'c' : 'n';
+    return focusMode === 'ctx' && ss !== 'off' ? 'g' : 'h';
+  }
+  return ss === 'on' ? 'n' : ss === 'ghost' ? 'g' : 'h';
+}
+function apply() {
+  let shown = 0;
+  for (const p of parts) {
+    const st = partState(p);
+    p.st = st;
+    const vis = st !== 'h';
+    p.node.visible = vis;
+    if (vis) {
+      const kind = p === selected && st === 'n' ? 's' : st;
+      for (const m of p.meshes) { m.material = mat(p.c, kind); m.renderOrder = kind === 'g' || kind === 'c' ? 1 : 0; }
+      if (st === 'n' || st === 'c') shown++;
+    }
+  }
+  $('stat').textContent = `${shown.toLocaleString()} of ${parts.length.toLocaleString()} structures shown`;
+  applyExplode(); renderTree(); req();
+}
+
+// ---------- camera helpers ----------
+let tween = null;
+function flyTo(box, dir) {
+  const c = box.getCenter(new THREE.Vector3()), r = Math.max(box.getSize(new THREE.Vector3()).length() / 2, .01);
+  const d = dir ? dir.clone().normalize() : camera.position.clone().sub(controls.target).normalize();
+  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1.6 : 1.25);
+  tween = {t: 0, p0: camera.position.clone(), t0: controls.target.clone(), p1: c.clone().addScaledVector(d, dist), t1: c};
+}
+function boxOf(ids) {
+  const b = new THREE.Box3();
+  for (const id of ids) { const p = byId[id]; if (p) b.expandByObject(p.node); }
+  return b;
+}
+const VIEWS = {front: [0, 0, 1], back: [0, 0, -1], side: [1, 0, 0]};
+function view(name) {
+  const ids = focus ? [...focus.ids] : parts.filter(p => p.st === 'n').map(p => p.id);
+  flyTo(boxOf(ids.length ? ids : parts.map(p => p.id)), new THREE.Vector3(...VIEWS[name]));
+}
+
+// ---------- focus & callouts ----------
+let callouts = [];
+function setFocus(title, ids, opts = {}) {
+  $('tip').style.display = 'none';
+  const all = [...new Set(ids)];
+  const hasL = all.some(i => byId[i].s === 'left'), hasR = all.some(i => byId[i].s === 'right');
+  focus = {title, all, side: opts.side || (hasL && hasR ? 'r' : 'b'), hasBoth: hasL && hasR};
+  filterSide();
+  $('focusbar').style.display = 'flex'; $('fName').textContent = title;
+  $('sideGrp').style.display = focus.hasBoth ? 'flex' : 'none';
+  for (const b of $('sideGrp').children) b.classList.toggle('on', b.dataset.s === focus.side);
+  apply();
+  const ids2 = [...focus.ids];
+  const front = new THREE.Vector3(0, 0, 1);
+  // look at one side from slightly outside so its labels sit well
+  let dir = front.clone();
+  if (focus.side === 'r' && focus.hasBoth) dir.set(-.35, .1, 1); else if (focus.side === 'l' && focus.hasBoth) dir.set(.35, .1, 1); else dir.set(0, .1, 1);
+  if (opts.keepDir) dir = null;
+  flyTo(boxOf(ids2), dir);
+  buildCallouts();
+}
+function filterSide() {
+  const s = focus.side;
+  focus.ids = new Set(focus.all.filter(i => s === 'b' || !focus.hasBoth || byId[i].s === '' || byId[i].s === (s === 'r' ? 'right' : 'left')));
+  // shells: parts whose box holds two or more other parts; drawn see-through so inner parts show
+  focus.shells = new Set();
+  const list = [...focus.ids].map(i => byId[i]);
+  if (list.length > 2 && list.length < 400) {
+    const boxes = new Map(list.map(p => [p.id, new THREE.Box3().setFromObject(p.node)]));
+    for (const p of list) {
+      const b = boxes.get(p.id).clone().expandByScalar(-p.sz * .04); let n = 0;
+      for (const q of list) if (q !== p && q.sz < p.sz * .95 && b.containsPoint(new THREE.Vector3(...q.ctr))) n++;
+      if (n >= 2) focus.shells.add(p.id);
+    }
+  }
+}
+function clearFocus() {
+  focus = null; $('focusbar').style.display = 'none'; callouts = []; $('labels').textContent = ''; drawCallouts(); apply();
+}
+function buildCallouts() {
+  callouts = [];
+  if (!focus) return drawCallouts();
+  let list = [...focus.ids].map(i => byId[i]);
+  // one callout per structure name (left & right copies share a label)
+  const seen = new Map();
+  for (const p of list) if (!seen.has(p.n) || p.sz > seen.get(p.n).sz) seen.set(p.n, p);
+  list = [...seen.values()].sort((a, b) => b.sz - a.sz).slice(0, 26);
+  const fc = boxOf([...focus.ids]).getCenter(new THREE.Vector3());
+  const view = new THREE.Vector3(0, 0, 1);
+  for (const p of list) callouts.push({p, a: anchorOf(p, fc, view)});
+  const box = $('labels'); box.textContent = '';
+  for (const c of callouts) {
+    const el = document.createElement('div'); el.className = 'co'; el.textContent = c.p.n;
+    el.onclick = () => select(c.p, true); c.el = el; box.appendChild(el);
+  }
+  drawCallouts();
+}
+function anchorOf(p, fc, view) {
+  // a surface vertex of the part facing the viewer, pushed away from the group centre
+  const m = p.meshes[0], pos = m.geometry.attributes.position, v = new THREE.Vector3();
+  m.updateWorldMatrix(true, false);
+  const ctr = new THREE.Vector3(...p.ctr), out = ctr.clone().sub(fc); out.z = Math.max(out.z, 0);
+  out.add(view.clone().multiplyScalar(p.sz * .5 + 1e-4)).normalize();
+  let best = null, bs = -Infinity; const step = Math.max(1, Math.floor(pos.count / 1500));
+  for (let i = 0; i < pos.count; i += step) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+    const s = v.clone().sub(ctr).dot(out);
+    if (s > bs) { bs = s; best = v.clone(); }
+  }
+  // local, so explode moves it with the part
+  return p.node.worldToLocal(best || ctr);
+}
+const ov = $('ov');
+function drawCallouts() {
+  ov.textContent = '';
+  if (!showLabels || !callouts.length) { for (const c of callouts) c.el.style.display = 'none'; return; }
+  const W = stage.clientWidth, h = stage.clientHeight;
+  const infoW = $('info').style.display === 'block' && W > 860 ? 364 : 0, w = W - infoW;
+  const pts = callouts.map(c => {
+    const v = c.p.node.localToWorld(c.a.clone()).project(camera);
+    return {c, x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * h, ok: v.z < 1 && (c.p.st === 'n' || c.p.st === 'c')};
+  }).filter(o => { o.c.el.style.display = o.ok ? '' : 'none'; return o.ok; });
+  if (!pts.length) return;
+  const xs = pts.map(o => o.x), cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const fb = boxOf([...focus.ids]); const corners = [];
+  for (let i = 0; i < 8; i++) corners.push(new THREE.Vector3(i & 1 ? fb.max.x : fb.min.x, i & 2 ? fb.max.y : fb.min.y, i & 4 ? fb.max.z : fb.min.z).project(camera));
+  let minX = Infinity, maxX = -Infinity;
+  for (const c of corners) { const x = (c.x + 1) / 2 * W; minX = Math.min(minX, x); maxX = Math.max(maxX, x); }
+  const narrow = w < 600, top = narrow ? 70 : 64, bottom = h - (focus ? 76 : 20);
+  const cols = {L: pts.filter(o => o.x <= cx), R: pts.filter(o => o.x > cx)};
+  const ns = 'http://www.w3.org/2000/svg';
+  for (const side of ['L', 'R']) {
+    const col = cols[side].sort((a, b) => a.y - b.y); if (!col.length) continue;
+    const gap = Math.max(16, Math.min(26, (bottom - top) / col.length));
+    // spread to avoid overlap, keep within the band
+    let y = top; for (const o of col) { o.ly = Math.max(o.y, y); y = o.ly + gap; }
+    let over = col[col.length - 1].ly - bottom;
+    if (over > 0) for (let i = col.length - 1; i >= 0; i--) { col[i].ly -= over; if (i && col[i].ly - gap < col[i - 1].ly) over = col[i - 1].ly - (col[i].ly - gap); else break; }
+    for (const o of col) {
+      const el = o.c.el; el.classList.toggle('sel', o.c.p === selected);
+      const lw = Math.min(el.offsetWidth || 120, 240);
+      let lx = side === 'L' ? Math.max(8, Math.min(minX - 24, o.x - 40) - lw) : Math.min(w - lw - 8, Math.max(maxX + 24, o.x + 40));
+      if (narrow) lx = side === 'L' ? 8 : w - lw - 8;
+      el.style.left = lx + 'px'; el.style.top = o.ly + 'px';
+      const ex = side === 'L' ? lx + lw : lx;
+      const ln = document.createElementNS(ns, 'line');
+      ln.setAttribute('x1', ex); ln.setAttribute('y1', o.ly); ln.setAttribute('x2', o.x); ln.setAttribute('y2', o.y); ov.appendChild(ln);
+      const dot = document.createElementNS(ns, 'circle'); dot.setAttribute('cx', o.x); dot.setAttribute('cy', o.y); dot.setAttribute('r', 3); ov.appendChild(dot);
+    }
+  }
+}
+
+// ---------- selection & info ----------
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+function select(p, fromLabel) {
+  selected = p; apply();
+  const box = $('info'); box.style.display = p ? 'block' : 'none';
+  if (!p) return drawCallouts();
+  const d = defs[p.n];
+  box.innerHTML = `<button class="x" aria-label="Close">✕</button><h2></h2><div class="meta"></div><div class="path"></div>
+   <div class="acts"><button data-a="focus">Zoom to</button><button data-a="iso">Isolate</button><button data-a="hide">Hide</button>${p.s ? '<button data-a="pair">Both sides</button>' : ''}</div>
+   <p class="def"></p><div class="src"></div>`;
+  box.querySelector('h2').textContent = p.n;
+  box.querySelector('.meta').textContent = [p.s && p.s[0].toUpperCase() + p.s.slice(1) + ' side', p.y].filter(Boolean).join(' · ');
+  const path = box.querySelector('.path');
+  for (const g of p.g) { const a = document.createElement('a'); a.textContent = g; a.onclick = () => focusGroup(g); path.appendChild(a); }
+  box.querySelector('.def').textContent = d || 'No description in the Z-Anatomy text set for this structure.';
+  box.querySelector('.src').innerHTML = `Read more: <a href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Wikipedia</a>`;
+  box.querySelector('.x').onclick = () => select(null);
+  box.querySelector('.acts').onclick = e => {
+    const a = e.target.dataset.a; if (!a) return;
+    if (a === 'focus') flyTo(boxOf([p.id]));
+    if (a === 'iso') setFocus(p.n, [p.id], {keepDir: true});
+    if (a === 'hide') { hidden.add(p.id); select(null); }
+    if (a === 'pair') setFocus(p.n, parts.filter(x => x.n === p.n).map(x => x.id), {side: 'b'});
+  };
+  drawCallouts();
+}
+function focusGroup(g) {
+  const ids = groupIndex[g] || [];
+  if (ids.length) setFocus(g, ids);
+}
+
+// ---------- picking ----------
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+function pick(e) {
+  const r = cv.getBoundingClientRect();
+  ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const cands = [];
+  for (const p of parts) if (p.st === 'n' || p.st === 'c') for (const m of p.meshes) cands.push(m);
+  const sphere = new THREE.Sphere();
+  const hits = [];
+  for (const m of cands) {
+    const g = m.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+    sphere.copy(g.boundingSphere).applyMatrix4(m.matrixWorld);
+    if (!ray.ray.intersectsSphere(sphere)) continue;
+    if (!g.boundsTree) { try { g.computeBoundsTree(); } catch (err) {} }
+    m.raycast(ray, hits);
+  }
+  hits.sort((a, b) => a.distance - b.distance);
+  const usable = hits.filter(h => !renderer.localClippingEnabled || clip.distanceToPoint(h.point) >= 0);
+  const solid = usable.find(h => h.object.userData.part.st === 'n');
+  return (solid || usable[0])?.object.userData.part || null;
+}
+let down = null, hoverT = 0;
+cv.addEventListener('pointerdown', e => down = {x: e.clientX, y: e.clientY, t: performance.now()});
+cv.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+  const p = pick(e); select(p);
+});
+cv.addEventListener('dblclick', e => { const p = pick(e); if (p) setFocus(p.n, [p.id], {keepDir: true}); });
+cv.addEventListener('pointermove', e => {
+  if (e.buttons || e.pointerType !== 'mouse') return $('tip').style.display = 'none';
+  const now = performance.now(); if (now - hoverT < 90) return; hoverT = now;
+  const p = pick(e), tip = $('tip');
+  if (!p) { tip.style.display = 'none'; cv.style.cursor = ''; return; }
+  const r = stage.getBoundingClientRect();
+  tip.textContent = p.n + (p.s ? ` (${p.s})` : ''); tip.style.display = 'block';
+  tip.style.left = (e.clientX - r.left + 14) + 'px'; tip.style.top = (e.clientY - r.top + 14) + 'px'; cv.style.cursor = 'pointer';
+});
+cv.addEventListener('pointerleave', () => $('tip').style.display = 'none');
+
+// ---------- explode & cut ----------
+function applyExplode() {
+  const ids = focus ? [...focus.ids] : parts.filter(p => p.st === 'n').map(p => p.id);
+  const set = new Set(ids);
+  const c = boxOf(ids).getCenter(new THREE.Vector3()); const k = explode * 1.2;
+  for (const p of parts) {
+    if (set.has(p.id) && k) p.node.position.set((p.ctr[0] - c.x) * k, (p.ctr[1] - c.y) * k, (p.ctr[2] - c.z) * k);
+    else p.node.position.set(0, 0, 0);
+  }
+  req();
+}
+$('exp').oninput = e => { explode = e.target.value / 100; applyExplode(); };
+let bodyBox = new THREE.Box3();
+function applyCut() {
+  const ax = $('cutAx').value; renderer.localClippingEnabled = !!ax;
+  for (const m of Object.values(mats)) { m.clippingPlanes = ax ? [clip] : null; m.needsUpdate = true; }
+  if (ax) {
+    const b = focus ? boxOf([...focus.ids]) : bodyBox, t = $('cut').value / 1000;
+    const n = {x: [-1, 0, 0], y: [0, -1, 0], z: [0, 0, -1]}[ax];
+    const lo = b.min[ax], hi = b.max[ax], pos = hi - (hi - lo) * t;
+    clip.normal.set(...n); clip.constant = pos; // keep everything behind/below the plane
+  }
+  req();
+}
+$('cutAx').onchange = applyCut; $('cut').oninput = applyCut;
+
+// ---------- systems & tree ----------
+function renderSystems() {
+  const L = $('syslist'); L.textContent = '';
+  for (const [s, col] of SYS) {
+    const n = parts.filter(p => p.y === s).length;
+    const row = document.createElement('div'); row.className = 'sys';
+    row.innerHTML = `<i style="background:${col}"></i><span></span><button data-v="on">Show</button><button data-v="ghost">X-ray</button><button data-v="off">Off</button>`;
+    row.querySelector('span').textContent = `${s} (${n})`;
+    for (const b of row.querySelectorAll('button')) {
+      b.classList.toggle('on', sysState[s] === b.dataset.v);
+      b.onclick = () => { sysState[s] = b.dataset.v; if (focus) clearFocus(); renderSystems(); apply(); };
+    }
+    L.appendChild(row);
+  }
+}
+let tree; const open = new Set();
+function buildTree() {
+  tree = {name: '', kids: new Map(), ids: []};
+  for (const p of parts) {
+    let node = tree; node.ids.push(p.id);
+    for (const g of [p.y, ...p.g]) {
+      if (!node.kids.has(g)) node.kids.set(g, {name: g, kids: new Map(), ids: [], leaves: []});
+      node = node.kids.get(g); node.ids.push(p.id);
+    }
+    node.leaves.push(p);
+  }
+}
+let treeQueued = false;
+function renderTree() {
+  if (treeQueued) return; treeQueued = true;
+  requestAnimationFrame(() => { treeQueued = false; const T = $('tree'); T.textContent = ''; for (const k of tree.kids.values()) T.appendChild(treeNode(k, k.name)); });
+}
+function treeNode(n, key) {
+  const wrap = document.createElement('div');
+  const vis = n.ids.some(i => byId[i].st === 'n');
+  const row = document.createElement('div'); row.className = 'tn' + (vis ? '' : ' off');
+  const hasKids = n.kids.size || n.leaves.length > 0;
+  row.innerHTML = `<b>${hasKids ? (open.has(key) ? '▾' : '▸') : ''}</b><em></em><u></u><b title="Hide or show">${n.ids.every(i => hidden.has(i)) ? '◌' : '●'}</b>`;
+  row.querySelector('em').textContent = n.name; row.querySelector('u').textContent = n.ids.length;
+  const [tog, , , eye] = row.children;
+  tog.onclick = () => { open.has(key) ? open.delete(key) : open.add(key); renderTree(); };
+  row.querySelector('em').onclick = () => setFocus(n.name, n.ids);
+  eye.onclick = () => { const allH = n.ids.every(i => hidden.has(i)); for (const i of n.ids) allH ? hidden.delete(i) : hidden.add(i); if (allH) sysState[byId[n.ids[0]].y] = sysState[byId[n.ids[0]].y] === 'off' ? 'on' : sysState[byId[n.ids[0]].y]; renderSystems(); apply(); };
+  wrap.appendChild(row);
+  if (open.has(key)) {
+    const kids = document.createElement('div'); kids.className = 'kids';
+    for (const k of n.kids.values()) kids.appendChild(treeNode(k, key + '/' + k.name));
+    for (const p of n.leaves) {
+      const r = document.createElement('div'); r.className = 'tn' + (p.st === 'n' ? '' : ' off');
+      r.innerHTML = `<b></b><em></em><b title="Hide or show">${hidden.has(p.id) ? '◌' : '●'}</b>`;
+      r.querySelector('em').textContent = p.n + (p.s ? ` (${p.s[0].toUpperCase()})` : '');
+      r.querySelector('em').onclick = () => { setFocus(p.n, [p.id], {keepDir: true}); select(p); };
+      r.children[2].onclick = () => { hidden.has(p.id) ? hidden.delete(p.id) : hidden.add(p.id); apply(); };
+      kids.appendChild(r);
+    }
+    wrap.appendChild(kids);
+  }
+  return wrap;
+}
+
+// ---------- search ----------
+let entries = [], resIdx = 0;
+const ALIAS = {eye: 'Eye', eyes: 'Eye', brain: 'Brain', heart: 'Heart', skull: 'Skull', spine: 'Vertebral column', backbone: 'Vertebral column', 'thigh bone': 'Femur', 'shin bone': 'Tibia', 'collar bone': 'Clavicle', 'kneecap': 'Patella', 'voice box': 'Larynx', 'windpipe': 'Trachea', lungs: 'Lungs', ear: 'Ear', hand: 'Hand', foot: 'Foot'};
+function buildSearch() {
+  const names = new Map();
+  for (const p of parts) { if (!names.has(p.n)) names.set(p.n, []); names.get(p.n).push(p.id); }
+  entries = [...Object.entries(groupIndex).map(([g, ids]) => ({t: 'g', n: g, ids})), ...[...names].map(([n, ids]) => ({t: 'p', n, ids}))];
+  for (const [s] of SYS) entries.push({t: 'g', n: s, ids: parts.filter(p => p.y === s).map(p => p.id)});
+}
+function search(q) {
+  q = q.trim().toLowerCase(); if (!q) return [];
+  const al = ALIAS[q]?.toLowerCase();
+  const sc = e => {
+    const n = e.n.toLowerCase();
+    if (al && n === al) return 0;
+    if (n === q) return 1; if (n.startsWith(q)) return 2 + (e.t === 'p');
+    const i = n.indexOf(q); if (i < 0) return q.split(/\s+/).every(w => n.includes(w)) ? 6 : 99;
+    return /\b/.test(n[i - 1] || ' ') && n[i - 1] === ' ' ? 4 : 5;
+  };
+  return entries.map(e => [sc(e), e]).filter(([s]) => s < 99).sort((a, b) => a[0] - b[0] || (b[1].t === 'g') - (a[1].t === 'g') || a[1].n.length - b[1].n.length).slice(0, 40).map(x => x[1]);
+}
+const Q = $('q'), R = $('res'); let cur = [];
+function showRes() {
+  cur = search(Q.value); resIdx = 0; R.textContent = '';
+  R.style.display = cur.length ? 'block' : 'none';
+  cur.forEach((e, i) => {
+    const d = document.createElement('div'); d.className = i === resIdx ? 'act' : '';
+    d.innerHTML = '<span></span><small></small>';
+    d.firstChild.textContent = e.n; d.lastChild.textContent = e.t === 'g' ? `group · ${e.ids.length} parts` : byId[e.ids[0]].y;
+    d.onmousedown = ev => { ev.preventDefault(); go(e); };
+    R.appendChild(d);
+  });
+}
+function go(e) {
+  R.style.display = 'none'; Q.blur(); $('side').classList.remove('open');
+  setFocus(e.n, e.ids);
+  if (e.t === 'p') select(byId[[...focus.ids][0]]); else select(null);
+}
+Q.addEventListener('input', showRes);
+Q.addEventListener('focus', showRes);
+Q.addEventListener('blur', () => setTimeout(() => R.style.display = 'none', 150));
+Q.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); resIdx = (resIdx + (e.key === 'ArrowDown' ? 1 : -1) + cur.length) % cur.length; [...R.children].forEach((d, i) => d.className = i === resIdx ? 'act' : ''); R.children[resIdx]?.scrollIntoView({block: 'nearest'}); }
+  if (e.key === 'Enter' && cur[resIdx]) go(cur[resIdx]);
+  if (e.key === 'Escape') { Q.value = ''; R.style.display = 'none'; }
+});
+
+// ---------- toolbar ----------
+$('bReset').onclick = () => { hidden.clear(); focus = null; $('focusbar').style.display = 'none'; callouts = []; $('labels').textContent = ''; $('exp').value = 0; explode = 0; $('cutAx').value = ''; applyCut(); select(null); apply(); flyTo(bodyBox, new THREE.Vector3(0, 0, 1)); };
+$('bFront').onclick = () => view('front'); $('bBack').onclick = () => view('back'); $('bLeft').onclick = () => view('side');
+$('bLabels').onclick = e => { showLabels = !showLabels; e.target.classList.toggle('on', showLabels); drawCallouts(); };
+$('fClose').onclick = () => { clearFocus(); select(null); };
+$('mIso').onclick = () => { focusMode = 'iso'; $('mIso').classList.add('on'); $('mCtx').classList.remove('on'); apply(); };
+$('mCtx').onclick = () => { focusMode = 'ctx'; $('mCtx').classList.add('on'); $('mIso').classList.remove('on'); apply(); };
+$('sideGrp').onclick = e => { const s = e.target.dataset.s; if (!s || !focus) return; setFocus(focus.title, focus.all, {side: s}); };
+$('mPeel').onclick = e => { peel = !peel; e.target.classList.toggle('on', peel); apply(); };
+$('menu').onclick = () => $('side').classList.toggle('open');
+addEventListener('keydown', e => { if (e.key === 'Escape' && document.activeElement !== Q) { if (selected) select(null); else if (focus) clearFocus(); } });
+
+// ---------- loop ----------
+let lastCam = '';
+function loop() {
+  requestAnimationFrame(loop);
+  if (tween) {
+    tween.t = Math.min(1, tween.t + 1 / 40); const k = 1 - Math.pow(1 - tween.t, 3);
+    camera.position.lerpVectors(tween.p0, tween.p1, k); controls.target.lerpVectors(tween.t0, tween.t1, k);
+    if (tween.t >= 1) tween = null; req();
+  }
+  controls.update();
+  if (!dirty) return; dirty = false;
+  renderer.render(scene, camera);
+  const sig = camera.matrixWorld.elements.join() + explode;
+  if (callouts.length && sig !== lastCam) { lastCam = sig; drawCallouts(); }
+}
+
+// ---------- load ----------
+async function fetchProgress(url, onp) {
+  const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
+  const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), chunks = []; let got = 0;
+  for (;;) { const {done, value} = await rd.read(); if (done) break; chunks.push(value); got += value.length; onp(got, total); }
+  const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out.buffer;
+}
+(async () => {
+  try {
+    const [meta, d] = await Promise.all([fetch('meta.json').then(r => r.json()), fetch('defs.json').then(r => r.json())]);
+    defs = d;
+    const buf = await fetchProgress(GLB_URL, (g, t) => {
+      $('fill').style.width = (t ? g / t * 100 : Math.min(95, g / 133e5 * 100)) + '%';
+      $('ltxt').textContent = `${(g / 1e6).toFixed(1)} MB${t ? ' of ' + (t / 1e6).toFixed(1) + ' MB' : ''} received`;
+    });
+    $('ltxt').textContent = 'Decoding 3,000 structures…';
+    await MeshoptDecoder.ready;
+    const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+    const gltf = await loader.parseAsync(buf, '');
+    root = gltf.scene; scene.add(root);
+    const mById = Object.fromEntries(meta.map(m => [m.id, m]));
+    root.traverse(o => {
+      if (mById[o.name] && !byId[o.name]) {
+        const p = {...mById[o.name], node: o, meshes: []}; byId[p.id] = p; parts.push(p);
+        o.traverse(c => { if (c.isMesh) { p.meshes.push(c); c.userData.part = p; } });
+      }
+    });
+    for (const p of parts) for (const g of p.g) (groupIndex[g] ||= []).push(p.id);
+    root.updateMatrixWorld(true);
+    bodyBox = boxOf(parts.map(p => p.id));
+    buildTree(); buildSearch(); renderSystems(); apply();
+    $('load').style.display = 'none';
+    camera.position.set(0, bodyBox.getCenter(new THREE.Vector3()).y, 4); controls.target.copy(bodyBox.getCenter(new THREE.Vector3()));
+    flyTo(bodyBox, new THREE.Vector3(0, 0, 1)); tween.t = .999;
+  } catch (err) {
+    $('ltxt').textContent = 'Could not load the model: ' + err.message;
+  }
+})();
+loop();
+</script>
+</body>
+</html>
